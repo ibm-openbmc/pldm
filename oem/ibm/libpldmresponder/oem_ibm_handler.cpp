@@ -85,29 +85,6 @@ int pldm::responder::oem_ibm_platform::Handler::
     return rc;
 }
 
-std::vector<InstanceInfo>
-    pldm::responder::oem_ibm_platform::Handler::generateProcAndDcmIDs()
-{
-    std::vector<InstanceInfo> dcmProcInfo;
-    std::vector<std::string> procObjectPaths;
-    procObjectPaths = getProcObjectPaths();
-
-    std::regex path_pattern("dcm(\\d+)/cpu(\\d+)");
-    std::smatch matches;
-
-    for (const auto& entity_path : procObjectPaths)
-    {
-        if (std::regex_search(entity_path, matches, path_pattern))
-        {
-            uint8_t dcmId = std::stoi(matches[1]);
-            uint8_t procId = std::stoi(matches[2]);
-
-            dcmProcInfo.emplace_back(InstanceInfo{procId, dcmId});
-        }
-    }
-    return dcmProcInfo;
-}
-
 std::vector<uint16_t>
     pldm::responder::oem_ibm_platform::Handler::generateDimmIds()
 {
@@ -147,19 +124,7 @@ int pldm::responder::oem_ibm_platform::Handler::
         pldm::utils::PropertyValue value;
         value = rawValue;
 
-        if (entityType == PLDM_ENTITY_PROC)
-        {
-            for (auto& [key, value] : instanceMap)
-            {
-                if (key == effecterId)
-                {
-                    entityInstance =
-                        (value.dcmId * 2) + value.procId; // failingUintId
-                }
-            }
-        }
-
-        else if (entityType == PLDM_ENTITY_MEMORY_MODULE)
+        if (entityType == PLDM_ENTITY_MEMORY_MODULE)
         {
             for (auto& [key, value] : instanceDimmMap)
             {
@@ -169,7 +134,6 @@ int pldm::responder::oem_ibm_platform::Handler::
                 }
             }
         }
-
         else
         {
             error(
@@ -739,83 +703,6 @@ void buildAllRealSAISensorPDR(oem_ibm_platform::Handler* platformHandler,
     repo.addRecord(pdrEntry);
 }
 
-void buildAllNumericEffecterPDR(
-    oem_ibm_platform::Handler* platformHandler, uint16_t entityType,
-    uint16_t entityInstance, uint16_t effecterSemanticId, pdr_utils::Repo& repo,
-    HostEffecterInstanceMap& instanceMap)
-{
-    size_t pdrSize = sizeof(pldm_numeric_effecter_value_pdr);
-    std::vector<uint8_t> entry{};
-    entry.resize(pdrSize);
-    pldm_numeric_effecter_value_pdr* pdr =
-        reinterpret_cast<pldm_numeric_effecter_value_pdr*>(entry.data());
-    if (!pdr)
-    {
-        error("Failed to get record by PDR type");
-        return;
-    }
-
-    std::vector<InstanceInfo> info = platformHandler->generateProcAndDcmIDs();
-
-    for (auto procDcmInfo : info)
-    {
-        pdr->hdr.record_handle = 0;
-        pdr->hdr.version = 1;
-        pdr->hdr.type = PLDM_NUMERIC_EFFECTER_PDR;
-        pdr->hdr.record_change_num = 0;
-        pdr->hdr.length =
-            sizeof(pldm_numeric_effecter_value_pdr) - sizeof(pldm_pdr_hdr);
-        pdr->terminus_handle = TERMINUS_HANDLE;
-        pdr->effecter_id = platformHandler->getNextEffecterId();
-
-        uint16_t effecterId = pdr->effecter_id;
-
-        pdr->entity_type = entityType;
-
-        instanceMap.emplace(effecterId, procDcmInfo);
-
-        entityInstance = procDcmInfo.procId;
-        ;
-
-        pdr->entity_instance = entityInstance;
-        pdr->container_id = 1; // default
-        pdr->effecter_semantic_id = effecterSemanticId;
-        pdr->effecter_init = PLDM_NO_INIT;
-        pdr->effecter_auxiliary_names = false;
-        pdr->base_unit = 0;
-        pdr->unit_modifier = 0;
-        pdr->rate_unit = 0;
-        pdr->base_oem_unit_handle = 0;
-        pdr->aux_unit = 0;
-        pdr->aux_unit_modifier = 0;
-        pdr->aux_oem_unit_handle = 0;
-        pdr->aux_rate_unit = 0;
-        pdr->is_linear = true;
-        pdr->effecter_data_size = PLDM_EFFECTER_DATA_SIZE_UINT32;
-        pdr->resolution = 1.00;
-        pdr->offset = 0.00;
-        pdr->accuracy = 0;
-        pdr->plus_tolerance = 0;
-        pdr->minus_tolerance = 0;
-        pdr->state_transition_interval = 0.00;
-        pdr->transition_interval = 0.00;
-        pdr->max_settable.value_u32 = 0xFFFFFFFF;
-        pdr->min_settable.value_u32 = 0x0;
-        pdr->range_field_format = 0;
-        pdr->range_field_support.byte = 0;
-        pdr->nominal_value.value_u32 = 0;
-        pdr->normal_max.value_u32 = 0;
-        pdr->normal_min.value_u32 = 0;
-        pdr->rated_max.value_u32 = 0;
-        pdr->rated_min.value_u32 = 0;
-
-        pldm::responder::pdr_utils::PdrEntry pdrEntry{};
-        pdrEntry.data = entry.data();
-        pdrEntry.size = pdrSize;
-        repo.addRecord(pdrEntry);
-    }
-}
-
 void buildAllNumericEffecterDimmPDR(
     oem_ibm_platform::Handler* platformHandler, uint16_t entityType,
     uint16_t entityInstance, uint16_t effecterSemanticId, pdr_utils::Repo& repo,
@@ -1001,8 +888,6 @@ void pldm::responder::oem_ibm_platform::Handler::buildOEMPDR(
         repo.getPdr(), 0, PLDM_OEM_IBM_ENTITY_REAL_SAI, ENTITY_INSTANCE_1, 1,
         PLDM_STATE_SET_OPERATIONAL_FAULT_STATUS);
 
-    buildAllNumericEffecterPDR(this, PLDM_ENTITY_PROC, ENTITY_INSTANCE_0,
-                               PLDM_OEM_IBM_SBE_SEMANTIC_ID, repo, instanceMap);
     buildAllNumericEffecterDimmPDR(
         this, PLDM_ENTITY_MEMORY_MODULE, ENTITY_INSTANCE_0,
         PLDM_OEM_IBM_SBE_SEMANTIC_ID, repo, instanceDimmMap);
@@ -1128,113 +1013,6 @@ int pldm::responder::oem_ibm_platform::Handler::fetchDimmStateSensor(
     return dumpStatusMap[entityInstance];
 }
 
-void pldm::responder::oem_ibm_platform::Handler::setHostEffecterState(
-    bool status, uint16_t entityTypeReceived, uint16_t entityInstance)
-{
-    pldm::pdr::EntityType entityType;
-    if (entityTypeReceived == PLDM_ENTITY_PROC)
-    {
-        entityType = PLDM_ENTITY_PROC;
-    }
-    else
-    {
-        error("Invalid entity type received: {ENTITY_TYPE}", "ENTITY_TYPE",
-              entityTypeReceived);
-        return;
-    }
-
-    auto pdrs = findStateEffecterPDR(
-        TERMINUS_ID, entityType, PLDM_OEM_IBM_SBE_MAINTENANCE_STATE, pdrRepo);
-    for (auto& pdr : pdrs)
-    {
-        auto stateEffecterPDR =
-            reinterpret_cast<pldm_state_effecter_pdr*>(pdr.data());
-        uint16_t effecterId = stateEffecterPDR->effecter_id;
-        if (entityInstance == stateEffecterPDR->entity_instance)
-        {
-            uint8_t compEffecterCount =
-                stateEffecterPDR->composite_effecter_count;
-
-            std::vector<uint8_t> requestMsg(
-                sizeof(pldm_msg_hdr) + sizeof(effecterId) +
-                    sizeof(compEffecterCount) +
-                    sizeof(set_effecter_state_field) * compEffecterCount,
-                0);
-
-            auto instanceId = instanceIdDb.next(mctp_eid);
-
-            auto request = reinterpret_cast<pldm_msg*>(requestMsg.data());
-            std::vector<set_effecter_state_field> stateField;
-            info(
-                "State effecter ID {EFFECTER_ID} will be set with state as - {STATUS}",
-                "EFFECTER_ID", effecterId, "STATUS", status);
-            if (status == true)
-            {
-                stateField.push_back(set_effecter_state_field{
-                    PLDM_REQUEST_SET, SBE_DUMP_COMPLETED});
-            }
-            else
-            {
-                stateField.push_back(set_effecter_state_field{
-                    PLDM_REQUEST_SET, SBE_RETRY_REQUIRED});
-            }
-            auto rc = encode_set_state_effecter_states_req(
-                instanceId, effecterId, compEffecterCount, stateField.data(),
-                request);
-            if (rc != PLDM_SUCCESS)
-            {
-                error(
-                    "Set state effecter state command for {EFF_ID} failure. PLDM error code: {RESPONSE_CODE}",
-                    "EFF_ID", effecterId, "RESPONSE_CODE", rc);
-                instanceIdDb.free(mctp_eid, instanceId);
-                return;
-            }
-            auto setStateEffecterStatesRespHandler = [=](mctp_eid_t /*eid*/,
-                                                         const pldm_msg*
-                                                             response,
-                                                         size_t respMsgLen) {
-                if (response == nullptr || !respMsgLen)
-                {
-                    error(
-                        "Failed to receive response for setstateEffecterSates command for {EFF_ID}",
-                        "EFF_ID", effecterId);
-                    return;
-                }
-                uint8_t completionCode{};
-                auto rc = decode_set_state_effecter_states_resp(
-                    response, respMsgLen, &completionCode);
-                if (rc)
-                {
-                    error(
-                        "Failed to decode setStateEffecterStates for {EFF_ID} response: {RESPONSE_CODE}",
-                        "EFF_ID", effecterId, "RESPONSE_CODE", rc);
-                    pldm::utils::reportError(
-                        "xyz.openbmc_project.PLDM.Error.SetHostEffecterFailed");
-                }
-                if (completionCode)
-                {
-                    error(
-                        "Failed to set a Host effecter for {EFF_ID}: {COMPLETION_CODE}",
-                        "EFF_ID", effecterId, "COMPLETION_CODE",
-                        completionCode);
-                    pldm::utils::reportError(
-                        "xyz.openbmc_project.PLDM.Error.SetHostEffecterFailed");
-                }
-            };
-            rc = handler->registerRequest(
-                mctp_eid, instanceId, PLDM_PLATFORM,
-                PLDM_SET_STATE_EFFECTER_STATES, std::move(requestMsg),
-                std::move(setStateEffecterStatesRespHandler));
-            if (rc)
-            {
-                error(
-                    "Failed to send request to set an effecter {EFF_ID} on Host",
-                    "EFF_ID", effecterId);
-            }
-        }
-    }
-}
-
 void pldm::responder::oem_ibm_platform::Handler::monitorDump(
     const std::string& obj_path, uint16_t entityType, uint16_t entityInstance)
 {
@@ -1259,10 +1037,6 @@ void pldm::responder::oem_ibm_platform::Handler::monitorDump(
                     {
                         setDimmStateSensor(true, entityInstance);
                     }
-                    else
-                    {
-                        setHostEffecterState(true, entityType, entityInstance);
-                    }
                 }
                 else if (
                     propVal ==
@@ -1273,10 +1047,6 @@ void pldm::responder::oem_ibm_platform::Handler::monitorDump(
                     if (entityType == PLDM_ENTITY_MEMORY_MODULE)
                     {
                         setDimmStateSensor(false, entityInstance);
-                    }
-                    else
-                    {
-                        setHostEffecterState(false, entityType, entityInstance);
                     }
                 }
             }
@@ -1306,7 +1076,6 @@ int pldm::responder::oem_ibm_platform::Handler::setNumericEffecter(
             "com.ibm.Dump.Create.CreateParameters.ErrorLogId";
         static constexpr auto failingUnitIdParam =
             "com.ibm.Dump.Create.CreateParameters.FailingUnitId";
-        static constexpr auto sbeParam = "com.ibm.Dump.Create.DumpType.SBE";
         static constexpr auto msbeParam =
             "com.ibm.Dump.Create.DumpType.MemoryBufferSBE";
 
@@ -1314,10 +1083,6 @@ int pldm::responder::oem_ibm_platform::Handler::setNumericEffecter(
         if (entityType == PLDM_ENTITY_MEMORY_MODULE)
         {
             createParams[dumpParam] = msbeParam;
-        }
-        else if (entityType == PLDM_ENTITY_PROC)
-        {
-            createParams[dumpParam] = sbeParam;
         }
         else
         {
@@ -1349,24 +1114,8 @@ int pldm::responder::oem_ibm_platform::Handler::setNumericEffecter(
         {
             setDimmStateSensor(true, entityInstance);
         }
-        else
-        {
-            setHostEffecterState(true, entityType, entityInstance);
-        }
     }
     return PLDM_SUCCESS;
-}
-
-std::vector<std::string>
-    pldm::responder::oem_ibm_platform::Handler::getProcObjectPaths()
-{
-    static constexpr auto searchpath = "/xyz/openbmc_project/inventory/system";
-    int depth = 0;
-    std::vector<std::string> procInterface = {
-        "xyz.openbmc_project.Inventory.Item.Cpu"};
-    pldm::utils::GetSubTreePathsResponse procPaths =
-        dBusIntf->getSubTreePaths(searchpath, depth, procInterface);
-    return procPaths;
 }
 
 std::vector<std::string>
@@ -1674,13 +1423,6 @@ int pldm::responder::oem_ibm_platform::Handler::checkBMCState()
 
 void pldm::responder::oem_ibm_platform::Handler::updateContainerID()
 {
-    for (auto& [key, value] : instanceMap)
-    {
-        uint16_t newContainerID = pldm_find_container_id(
-            pdrRepo, PLDM_ENTITY_PROC_MODULE, value.dcmId, HOST_PDR_START_RANGE,
-            HOST_PDR_END_RANGE);
-        pldm_change_container_id_of_effecter(pdrRepo, key, newContainerID);
-    }
     for (auto& [key, value] : instanceDimmMap)
     {
         uint16_t newDimmContainerID =

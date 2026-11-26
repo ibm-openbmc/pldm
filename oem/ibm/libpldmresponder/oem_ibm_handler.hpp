@@ -100,12 +100,6 @@ const pldm::pdr::TerminusID HYPERVISOR_TID = 208;
 
 static constexpr uint8_t HEARTBEAT_TIMEOUT_DELTA = 10;
 
-struct InstanceInfo
-{
-    uint8_t procId;
-    uint8_t dcmId;
-};
-using HostEffecterInstanceMap = std::map<pldm::pdr::EffecterID, InstanceInfo>;
 using HostEffecterDimmMap = std::map<pldm::pdr::EffecterID, uint16_t>;
 
 enum SetEventReceiverCount
@@ -396,19 +390,6 @@ class Handler : public oem_platform::Handler
         return platformHandler->getAssociateEntityMap();
     }
 
-    /** @brief Method to generate and populate list of dcm/cpu ids
-     *
-     *  @return a vector of InstanceInfo type containing ids
-     */
-    std::vector<InstanceInfo> generateProcAndDcmIDs();
-
-    /** @brief Method to get and store dcm/cpu paths from dbus using getSubTree
-     * api
-     *
-     *  @return a vector containing cpu object paths
-     */
-    std::vector<std::string> getProcObjectPaths();
-
     /** @brief Method to get and store dimm paths from dbus using getSubTree api
      *
      *  @return a vector containing dimm object paths
@@ -533,15 +514,6 @@ class Handler : public oem_platform::Handler
      */
     void monitorDump(const std::string& obj_path, uint16_t entityType,
                      uint16_t entityInstance);
-
-    /** @brief Method to set the host effecter state
-     *  @param status - the status of dump creation
-     *  @param entityTypeReceived - the entity type
-     *  @param entityInstance - the entity instance id of the effecter
-     *
-     */
-    void setHostEffecterState(bool status, uint16_t entityTypeReceived,
-                              uint16_t entityInstance);
 
     /** @brief Method to fetch the last BMC record from the PDR repo
      *
@@ -748,10 +720,6 @@ class Handler : public oem_platform::Handler
      *  @param[in] value - true or false, to indicate if the timer
      *                    should be reset or turned off*/
     void startStopTimer(bool value);
-
-    /** @brief instanceMap is a lookup data structure to lookup <EffecterID,
-     * InstanceInfo> */
-    HostEffecterInstanceMap instanceMap;
 
     /** @brief instanceDimmMap is a lookup data structure to lookup <EffecterID,
      * dimmID> */
