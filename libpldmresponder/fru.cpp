@@ -13,9 +13,12 @@
 #include <phosphor-logging/lg2.hpp>
 #include <sdbusplus/bus.hpp>
 
+#include <algorithm>
+#include <cstring>
 #include <optional>
 #include <set>
 #include <stack>
+#include <vector>
 
 PHOSPHOR_LOG2_USING;
 
@@ -179,8 +182,21 @@ void FruImpl::buildFRUTable()
 
     auto itemIntfsLookup = std::get<2>(dbusInfo);
 
-    for (const auto& object : objects)
+    // Visit the objects in natural number order so that libpldm
+    // assigns the entity instance numbers in numeric order
+    std::vector<const dbus::ObjectValueTree::value_type*> sortedObjects;
+    sortedObjects.reserve(objects.size());
+    for (const auto& obj : objects)
     {
+        sortedObjects.push_back(&obj);
+    }
+    std::ranges::sort(sortedObjects, [](const auto* a, const auto* b) {
+        return strverscmp(a->first.str.c_str(), b->first.str.c_str()) < 0;
+    });
+
+    for (const auto* objectPtr : sortedObjects)
+    {
+        const auto& object = *objectPtr;
         const auto& interfaces = object.second;
         bool isPresent = true;
         if (oemUtilsHandler)
@@ -277,6 +293,12 @@ uint32_t FruImpl::populateRecords(
     const fru_parser::FruRecordInfos& recordInfos, const pldm_entity& entity,
     const dbus::ObjectPath& objectPath, bool concurrentAdd)
 {
+    // Omit creating FRU Record Set PDR for processor cores
+    if (entity.entity_type == PLDM_ENTITY_PROCESSOR_CORE)
+    {
+        return 0;
+    }
+
     // recordSetIdentifier for the FRU will be set when the first record gets
     // added for the FRU
     uint16_t recordSetIdentifier = 0;
