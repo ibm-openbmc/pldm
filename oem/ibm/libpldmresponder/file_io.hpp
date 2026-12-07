@@ -16,6 +16,7 @@
 #include <sys/types.h>
 #include <unistd.h>
 
+#include <function2/function2.hpp>
 #include <phosphor-logging/lg2.hpp>
 
 #include <cstdint>
