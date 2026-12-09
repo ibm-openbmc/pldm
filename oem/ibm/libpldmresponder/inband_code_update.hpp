@@ -13,21 +13,8 @@ namespace responder
 
 static constexpr uint8_t pSideNum = 1;
 static constexpr uint8_t tSideNum = 2;
-/** Wait on the Software Updater as the code update may take longer
- * and hence there may be delays in BMC software update**/
-static constexpr uint8_t maxVersionRetry = 20;
 static constexpr auto Pside = "P";
 static constexpr auto Tside = "T";
-
-static constexpr auto redundancyIntf =
-    "xyz.openbmc_project.Software.RedundancyPriority";
-
-struct pldm_boot_side_data
-{
-    std::string current_boot_side;
-    std::string next_boot_side;
-    std::string running_version_object;
-};
 
 /** @class CodeUpdate
  *
@@ -44,8 +31,6 @@ class CodeUpdate
      */
     CodeUpdate(const pldm::utils::DBusHandler* dBusIntf) : dBusIntf(dBusIntf)
     {
-        currBootSide = Tside;
-        nextBootSide = Tside;
         markerLidSensorId = PLDM_INVALID_EFFECTER_ID;
         firmwareUpdateSensorId = PLDM_INVALID_EFFECTER_ID;
         imageActivationMatch = nullptr;
@@ -58,19 +43,6 @@ class CodeUpdate
     /* @brief Method to return the next boot side
      */
     std::string fetchNextBootSide();
-
-    /* @brief Method to set the current boot side or
-     *        perform a rename operation on current boot side
-     * @param[in] currSide - current side to be set to
-     * @return PLDM_SUCCESS codes
-     */
-    int setCurrentBootSide(const std::string& currSide);
-
-    /* @brief Method to set the next boot side
-     * @param[in] nextSide - next boot side to be set to
-     * @return PLDM_SUCCESS codes
-     */
-    int setNextBootSide(const std::string& nextSide);
 
     /* @brief Method to set the running and non-running
      *        images
@@ -213,29 +185,10 @@ class CodeUpdate
      * rename event notification to host when code update is initiated*/
     void processRenameEvent();
 
-    /* @brief Method to write the bootside information into mapping
-     *        file which would be stored on bmc
-     * @param[in] pldmBootSideData - bootside information such as
-     *        current boot side and running version
-     */
-    void writeBootSideFile(const pldm_boot_side_data& pldmBootSideData);
-
-    /* @brief Method to read the mapping file containing bootside
-     *        which is stored on bmc and stores that information
-     *        in a structure
-     * @return[] - the structure which holds information regarding
-     *         bootside information */
-    pldm_boot_side_data readBootSideFile();
-
     virtual ~CodeUpdate() {}
 
   private:
-    std::string currBootSide;      //!< current boot side
-    std::string nextBootSide;      //!< next boot side
-    std::string runningVersion;    //!< currently running image
-    std::string nonRunningVersion; //!< alternate image
-    std::string newImageId;        //!< new image id
-    uint8_t retrySetVersion = 0;
+    std::string newImageId; //!< new image id
 
     bool codeUpdateInProgress =
         false; //!< indicates whether codeupdate is going on
@@ -243,9 +196,6 @@ class CodeUpdate
                                                 //!< out of band codeupdate
                                                 //!< is in progress
     const pldm::utils::DBusHandler* dBusIntf;   //!< D-Bus handler
-    std::vector<std::unique_ptr<sdbusplus::bus::match_t>>
-        captureNextBootSideChange; //!< vector to catch the D-Bus property
-                                   //!< change for next boot side
     std::vector<std::unique_ptr<sdbusplus::bus::match_t>>
         fwUpdateMatcher; //!< pointer to capture the interface added signal for
                          //!< new image
@@ -257,14 +207,6 @@ class CodeUpdate
 
     /** @brief D-Bus property changed signal match for image activation */
     std::unique_ptr<sdbusplus::bus::match_t> imageActivationMatch;
-
-    /* @brief Method to take action when the subscribed D-Bus property is
-     *        changed
-     * @param[in] chProperties - list of properties which have changed
-     * @return - none
-     */
-    void processPriorityChangeNotification(
-        const pldm::utils::DbusChangedProps& chProperties);
 };
 
 /* @brief Method to fetch current or next boot side
@@ -275,15 +217,14 @@ class CodeUpdate
  */
 uint8_t fetchBootSide(uint16_t entityInstance, CodeUpdate* codeUpdate);
 
-/* @brief Method to set current or next  boot side
- * @param[in] entityInstance - entity instance for the effecter
- * @param[in] currState - state to be set
- * @param[in] stateField - state field set as sent by Host
- * @return - PLDM_SUCCESS codes
+/* @brief Method to read the current or next boot side from the
+ *        xyz.openbmc_project.Software.BootSide D-Bus interface
+ * @param[in] dBusIntf - D-Bus handler
+ * @param[in] property - "CurrentBootSide" or "NextBootSide"
+ * @return - Pside or Tside, Tside if the property cannot be read
  */
-int setBootSide(uint16_t entityInstance, uint8_t currState,
-                const std::vector<set_effecter_state_field>& stateField,
-                CodeUpdate* codeUpdate);
+std::string readBootSideProperty(const pldm::utils::DBusHandler& dBusIntf,
+                                 const char* property);
 
 /* @brief Method to process LIDs during inband update, such as verifying and
  *        removing the header to get them ready to be written to flash

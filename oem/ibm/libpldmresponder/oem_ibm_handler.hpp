@@ -75,24 +75,6 @@ class Handler : public oem_fileio::Handler
 
 namespace oem_ibm_platform
 {
-using AttributeName = std::string;
-using AttributeType = std::string;
-using ReadonlyStatus = bool;
-using DisplayName = std::string;
-using Description = std::string;
-using MenuPath = std::string;
-using CurrentValue = std::variant<int64_t, std::string>;
-using DefaultValue = std::variant<int64_t, std::string>;
-using OptionString = std::string;
-using OptionValue = std::variant<int64_t, std::string>;
-using Option = std::vector<std::tuple<OptionString, OptionValue>>;
-using BIOSTableObj =
-    std::tuple<AttributeType, ReadonlyStatus, DisplayName, Description,
-               MenuPath, CurrentValue, DefaultValue, Option>;
-using BaseBIOSTable = std::map<AttributeName, BIOSTableObj>;
-
-using PendingObj = std::tuple<AttributeType, CurrentValue>;
-using PendingAttributes = std::map<AttributeName, PendingObj>;
 constexpr uint16_t ENTITY_INSTANCE_0 = 0;
 constexpr uint16_t ENTITY_INSTANCE_1 = 1;
 
@@ -279,39 +261,6 @@ class Handler : public oem_platform::Handler
                 }
             });
 
-        updateBIOSMatch = std::make_unique<sdbusplus::bus::match::match>(
-            pldm::utils::DBusHandler::getBus(),
-            propertiesChanged("/xyz/openbmc_project/bios_config/manager",
-                              "xyz.openbmc_project.BIOSConfig.Manager"),
-            [codeUpdate](sdbusplus::message_t& msg) {
-                constexpr auto propertyName = "PendingAttributes";
-                using Value =
-                    std::variant<std::string, PendingAttributes, BaseBIOSTable>;
-                using Properties = std::map<pldm::utils::DbusProp, Value>;
-                Properties props{};
-                std::string intf;
-                msg.read(intf, props);
-                auto valPropMap = props.find(propertyName);
-                if (valPropMap == props.end())
-                {
-                    return;
-                }
-
-                PendingAttributes pendingAttributes =
-                    std::get<PendingAttributes>(valPropMap->second);
-                for (auto it : pendingAttributes)
-                {
-                    if (it.first == "fw_boot_side")
-                    {
-                        auto& [attributeType, attributevalue] = it.second;
-                        std::string nextBootSideAttr =
-                            std::get<std::string>(attributevalue);
-                        std::string nextBootSide =
-                            (nextBootSideAttr == "Perm" ? Pside : Tside);
-                        codeUpdate->setNextBootSide(nextBootSide);
-                    }
-                }
-            });
         stateManagerMatch = std::make_unique<sdbusplus::bus::match::match>(
             pldm::utils::DBusHandler::getBus(),
             sdbusplus::bus::match::rules::interfacesAdded() +
@@ -705,9 +654,6 @@ class Handler : public oem_platform::Handler
 
     /** @brief Pointer to host effecter parser */
     pldm::host_effecters::HostEffecterParser* hostEffecterParser;
-
-    /** @brief D-Bus property changed signal match */
-    std::unique_ptr<sdbusplus::bus::match_t> updateBIOSMatch;
 
     /** @brief D-Bus property changed signal match */
     std::unique_ptr<sdbusplus::bus::match_t> hostOffMatch;

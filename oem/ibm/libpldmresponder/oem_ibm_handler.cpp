@@ -1494,10 +1494,8 @@ void pldm::responder::oem_ibm_platform::Handler::_processSystemReboot(
                                          "RequestedPowerTransition", "string"};
     try
     {
-        info(
-            "InbandCodeUpdate: ChassisOff the host. Current Boot Side {C}, Next boot Side {N}",
-            "C", getBiosAttrValue("fw_boot_side_current"), "N",
-            getBiosAttrValue("fw_boot_side"));
+        info("InbandCodeUpdate: ChassisOff the host. Current Boot Side {C}",
+             "C", codeUpdate->fetchCurrentBootSide());
         dBusIntf->setDbusProperty(dbusMapping, value);
     }
     catch (const std::exception& e)
