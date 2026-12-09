@@ -39,94 +39,33 @@ constexpr auto tarImageName = "image.tar";
 /** @brief The path to the code update tarball file */
 auto tarImagePath = fs::path(imageDirPath) / tarImageName;
 
-/** @brief The filename of the file where bootside data will be saved */
-constexpr auto bootSideFileName = "bootSide";
-
-constexpr auto bootSideAttrName = "fw_boot_side_current";
-constexpr auto bootNextSideAttrName = "fw_boot_side";
-
-/** @brief The filepath of file where bootside data will be saved */
-auto bootSideDirPath = fs::path("/var/lib/pldm/") / bootSideFileName;
+std::string readBootSideProperty(const pldm::utils::DBusHandler& dBusIntf,
+                                 const char* property)
+{
+    constexpr auto bootSidePath = "/xyz/openbmc_project/software/bmc";
+    constexpr auto bootSideIntf = "xyz.openbmc_project.Software.BootSide";
+    try
+    {
+        auto value = std::get<std::string>(dBusIntf.getDbusPropertyVariant(
+            bootSidePath, property, bootSideIntf));
+        return value.ends_with(".Perm") ? Pside : Tside;
+    }
+    catch (const std::exception& e)
+    {
+        error("Failed to read boot side property '{PROP}', error - {ERROR}",
+              "PROP", property, "ERROR", e);
+        return Tside;
+    }
+}
 
 std::string CodeUpdate::fetchCurrentBootSide()
 {
-    return currBootSide;
+    return readBootSideProperty(*dBusIntf, "CurrentBootSide");
 }
 
 std::string CodeUpdate::fetchNextBootSide()
 {
-    return nextBootSide;
-}
-
-int CodeUpdate::setCurrentBootSide(const std::string& currSide)
-{
-    currBootSide = currSide;
-    return PLDM_SUCCESS;
-}
-
-int CodeUpdate::setNextBootSide(const std::string& nextSide)
-{
-    info("setNextBootSide, nextSide={NXT_SIDE}", "NXT_SIDE", nextSide);
-    pldm_boot_side_data pldmBootSideData = readBootSideFile();
-    currBootSide =
-        (pldmBootSideData.current_boot_side == "Perm" ? Pside : Tside);
-    nextBootSide = nextSide;
-    pldmBootSideData.next_boot_side = (nextSide == Pside ? "Perm" : "Temp");
-    std::string objPath{};
-    if (nextBootSide == currBootSide)
-    {
-        info("Current bootside is same as next boot side");
-        info("setting priority of running version 0");
-        objPath = runningVersion;
-    }
-    else
-    {
-        info("Current bootside is not same as next boot side");
-        info("setting priority of non running version 0");
-        objPath = nonRunningVersion;
-    }
-    if (objPath.empty())
-    {
-        error("no nonRunningVersion present");
-        return PLDM_PLATFORM_INVALID_STATE_VALUE;
-    }
-
-    try
-    {
-        auto priorityPropValue = dBusIntf->getDbusPropertyVariant(
-            objPath.c_str(), "Priority", redundancyIntf);
-        const auto& priorityValue = std::get<uint8_t>(priorityPropValue);
-        if (priorityValue == 0)
-        {
-            // Requested next boot side is already set
-            return PLDM_SUCCESS;
-        }
-    }
-    catch (const std::exception& e)
-    {
-        // Alternate side may not be present due to a failed code update
-        error("Alternate side may not be present due to a failed code update. "
-              "ERROR = {ERR}",
-              "ERR", e);
-        return PLDM_PLATFORM_INVALID_STATE_VALUE;
-    }
-
-    pldm::utils::DBusMapping dbusMapping{objPath, redundancyIntf, "Priority",
-                                         "uint8_t"};
-    uint8_t val = 0;
-    pldm::utils::PropertyValue value = static_cast<uint8_t>(val);
-    try
-    {
-        dBusIntf->setDbusProperty(dbusMapping, value);
-    }
-    catch (const std::exception& e)
-    {
-        error("Failed to set the next boot side to {PATH} , error - {ERROR}",
-              "PATH", objPath, "ERROR", e);
-        return PLDM_ERROR;
-    }
-    writeBootSideFile(pldmBootSideData);
-    return PLDM_SUCCESS;
+    return readBootSideProperty(*dBusIntf, "NextBootSide");
 }
 
 int CodeUpdate::setRequestedApplyTime()
@@ -183,149 +122,7 @@ int CodeUpdate::setRequestedActivation()
 
 void CodeUpdate::setVersions()
 {
-    BiosAttributeList biosAttrList;
-    static constexpr auto mapperService = "xyz.openbmc_project.ObjectMapper";
-    static constexpr auto functionalObjPath =
-        "/xyz/openbmc_project/software/bmc/functional";
-    static constexpr auto activeObjPath =
-        "/xyz/openbmc_project/software/bmc/active";
-    static constexpr auto propIntf = "org.freedesktop.DBus.Properties";
-    static constexpr auto pathIntf = "xyz.openbmc_project.Common.FilePath";
-
-    auto& bus = dBusIntf->getBus();
-    try
-    {
-        auto method = bus.new_method_call(mapperService, functionalObjPath,
-                                          propIntf, "Get");
-        method.append("xyz.openbmc_project.Association", "endpoints");
-        std::variant<std::vector<std::string>> paths;
-
-        auto reply = bus.call(method, dbusTimeout);
-        reply.read(paths);
-
-        runningVersion = std::get<std::vector<std::string>>(paths)[0];
-        auto runningPathPropValue = dBusIntf->getDbusPropertyVariant(
-            runningVersion.c_str(), "Path", pathIntf);
-        const auto& runningPath = std::get<std::string>(runningPathPropValue);
-
-        auto method1 =
-            bus.new_method_call(mapperService, activeObjPath, propIntf, "Get");
-        method1.append("xyz.openbmc_project.Association", "endpoints");
-
-        auto reply1 = bus.call(method1, dbusTimeout);
-        reply1.read(paths);
-        for (const auto& path : std::get<std::vector<std::string>>(paths))
-        {
-            if (path != runningVersion)
-            {
-                nonRunningVersion = path;
-                break;
-            }
-        }
-
-        if (!fs::exists(bootSideDirPath))
-        {
-            pldm_boot_side_data pldmBootSideData;
-            std::string nextBootSideBiosValue =
-                getBiosAttrValue("fw_boot_side");
-
-            // We enter this path during Genesis boot/boot after Factory reset.
-            // PLDM waits for Entity manager to populate System Type. After
-            // receiving system Type from EM it populates the bios attributes
-            // specific to that system We do not have bios attributes populated
-            // when we reach here so setting it to default value of the
-            // attribute as mentioned in the json files.
-            if (nextBootSideBiosValue.empty())
-            {
-                info(
-                    "Boot side is not initialized yet, so setting default value");
-                nextBootSideBiosValue = "Temp";
-            }
-            pldmBootSideData.current_boot_side = nextBootSideBiosValue;
-            pldmBootSideData.next_boot_side = nextBootSideBiosValue;
-            pldmBootSideData.running_version_object = runningPath;
-
-            writeBootSideFile(pldmBootSideData);
-            biosAttrList.push_back(std::make_pair(
-                bootSideAttrName, pldmBootSideData.current_boot_side));
-            biosAttrList.push_back(std::make_pair(
-                bootNextSideAttrName, pldmBootSideData.next_boot_side));
-            setBiosAttr(biosAttrList);
-        }
-        else
-        {
-            pldm_boot_side_data pldmBootSideData = readBootSideFile();
-            if (pldmBootSideData.running_version_object != runningPath)
-            {
-                info(
-                    "BMC have booted with the new image runningPath={RUNN_PATH}",
-                    "RUNN_PATH", runningPath.c_str());
-                info("Previous Image was: {RUNN_VERS}", "RUNN_VERS",
-                     pldmBootSideData.running_version_object);
-                auto current_boot_side =
-                    (pldmBootSideData.current_boot_side == "Temp" ? "Perm"
-                                                                  : "Temp");
-                pldmBootSideData.current_boot_side = current_boot_side;
-                pldmBootSideData.next_boot_side = current_boot_side;
-                pldmBootSideData.running_version_object = runningPath;
-                writeBootSideFile(pldmBootSideData);
-                biosAttrList.push_back(
-                    std::make_pair(bootSideAttrName, current_boot_side));
-                biosAttrList.push_back(std::make_pair(
-                    bootNextSideAttrName, pldmBootSideData.next_boot_side));
-                setBiosAttr(biosAttrList);
-            }
-            else
-            {
-                info(
-                    "BMC have booted with the previous image runningPath={RUNN_PATH}",
-                    "RUNN_PATH", pldmBootSideData.running_version_object);
-                pldm_boot_side_data pldmBootSideData = readBootSideFile();
-                pldmBootSideData.next_boot_side =
-                    pldmBootSideData.current_boot_side;
-                writeBootSideFile(pldmBootSideData);
-                biosAttrList.push_back(std::make_pair(
-                    bootSideAttrName, pldmBootSideData.current_boot_side));
-                biosAttrList.push_back(std::make_pair(
-                    bootNextSideAttrName, pldmBootSideData.next_boot_side));
-                setBiosAttr(biosAttrList);
-            }
-            currBootSide =
-                (pldmBootSideData.current_boot_side == "Temp" ? Tside : Pside);
-            nextBootSide =
-                (pldmBootSideData.next_boot_side == "Temp" ? Tside : Pside);
-        }
-    }
-    catch (const std::exception& e)
-    {
-        error(
-            "Failed to make a d-bus call to Object Mapper Association, error - "
-            "{ERROR}",
-            "ERROR", e);
-        if (retrySetVersion < maxVersionRetry)
-        {
-            retrySetVersion++;
-            usleep(500 * 1000);
-            setVersions();
-        }
-        else
-        {
-            throw std::runtime_error("Failed to fetch Update Software Object");
-        }
-        return;
-    }
-
     using namespace sdbusplus::bus::match::rules;
-    captureNextBootSideChange.push_back(
-        std::make_unique<sdbusplus::bus::match_t>(
-            pldm::utils::DBusHandler::getBus(),
-            propertiesChanged(runningVersion, redundancyIntf),
-            [this](sdbusplus::message_t& msg) {
-                DbusChangedProps props;
-                std::string iface;
-                msg.read(iface, props);
-                processPriorityChangeNotification(props);
-            }));
     fwUpdateMatcher.push_back(std::make_unique<sdbusplus::bus::match_t>(
         pldm::utils::DBusHandler::getBus(),
         "sender='xyz.openbmc_project.Software.Manager',interface='org."
@@ -388,8 +185,6 @@ void CodeUpdate::setVersions()
                     }
                     try
                     {
-                        nonRunningVersion = path.str;
-
                         if (isCodeUpdateInProgress())
                         {
                             info("Inband Code update is InProgress");
@@ -517,98 +312,11 @@ void CodeUpdate::processRenameEvent()
 {
     info("Processing Rename Event");
 
-    BiosAttributeList biosAttrList;
-    pldm_boot_side_data pldmBootSideData = readBootSideFile();
-    pldmBootSideData.current_boot_side = "Perm";
-    pldmBootSideData.next_boot_side = "Perm";
-
-    currBootSide = Pside;
-    nextBootSide = Pside;
-
     auto sensorId = getBootSideRenameStateSensor();
     info("Received sendor id for rename {ID}", "ID", sensorId);
     sendStateSensorEvent(sensorId, PLDM_STATE_SENSOR_STATE, 0,
                          PLDM_BOOT_SIDE_HAS_BEEN_RENAMED,
                          PLDM_BOOT_SIDE_NOT_RENAMED);
-    writeBootSideFile(pldmBootSideData);
-    biosAttrList.push_back(
-        std::make_pair(bootSideAttrName, pldmBootSideData.current_boot_side));
-    biosAttrList.push_back(
-        std::make_pair(bootNextSideAttrName, pldmBootSideData.next_boot_side));
-    setBiosAttr(biosAttrList);
-}
-
-void CodeUpdate::writeBootSideFile(const pldm_boot_side_data& pldmBootSideData)
-{
-    fs::create_directories(bootSideDirPath.parent_path());
-    std::ofstream writeFile(bootSideDirPath.string(),
-                            std::ios::out | std::ios::binary);
-    if (writeFile)
-    {
-        writeFile << pldmBootSideData.current_boot_side << std::endl;
-        writeFile << pldmBootSideData.next_boot_side << std::endl;
-        writeFile << pldmBootSideData.running_version_object << std::endl;
-
-        writeFile.close();
-    }
-}
-
-pldm_boot_side_data CodeUpdate::readBootSideFile()
-{
-    pldm_boot_side_data pldmBootSideDataRead{};
-
-    std::ifstream readFile(bootSideDirPath.string(),
-                           std::ios::in | std::ios::binary);
-
-    if (readFile)
-    {
-        readFile >> pldmBootSideDataRead.current_boot_side;
-        readFile >> pldmBootSideDataRead.next_boot_side;
-        readFile >> pldmBootSideDataRead.running_version_object;
-
-        readFile.close();
-    }
-
-    return pldmBootSideDataRead;
-}
-
-void CodeUpdate::processPriorityChangeNotification(
-    const DbusChangedProps& chProperties)
-{
-    // Priority changes on the running BMC version object occur during out
-    // of band BMC code updates (phosphor-software-manager handles side
-    // switch itself in that case).
-    if (!isCodeUpdateInProgress())
-    {
-        return;
-    }
-
-    static constexpr auto propName = "Priority";
-    const auto it = chProperties.find(propName);
-    if (it == chProperties.end())
-    {
-        return;
-    }
-
-    uint8_t newVal = std::get<uint8_t>(it->second);
-
-    pldm_boot_side_data pldmBootSideData = readBootSideFile();
-    pldmBootSideData.next_boot_side =
-        (newVal == 0)
-            ? pldmBootSideData.current_boot_side
-            : ((pldmBootSideData.current_boot_side == "Temp") ? "Perm"
-                                                              : "Temp");
-    writeBootSideFile(pldmBootSideData);
-    nextBootSide = (pldmBootSideData.next_boot_side == "Temp" ? Tside : Pside);
-    std::string currNextBootSide = getBiosAttrValue(bootNextSideAttrName);
-    if (currNextBootSide == nextBootSide)
-    {
-        return;
-    }
-    BiosAttributeList biosAttrList;
-    biosAttrList.push_back(
-        std::make_pair(bootNextSideAttrName, pldmBootSideData.next_boot_side));
-    setBiosAttr(biosAttrList);
 }
 
 void CodeUpdate::setOemPlatformHandler(
@@ -690,28 +398,6 @@ uint8_t fetchBootSide(uint16_t entityInstance, CodeUpdate* codeUpdate)
     }
 
     return sensorOpState;
-}
-
-int setBootSide(uint16_t entityInstance, uint8_t currState,
-                const std::vector<set_effecter_state_field>& stateField,
-                CodeUpdate* codeUpdate)
-{
-    int rc = PLDM_SUCCESS;
-    auto side = (stateField[currState].effecter_state == pSideNum) ? "P" : "T";
-
-    if (entityInstance == 0)
-    {
-        rc = codeUpdate->setCurrentBootSide(side);
-    }
-    else if (entityInstance == 1)
-    {
-        rc = codeUpdate->setNextBootSide(side);
-    }
-    else
-    {
-        rc = PLDM_PLATFORM_INVALID_STATE_VALUE;
-    }
-    return rc;
 }
 
 template <typename... T>
