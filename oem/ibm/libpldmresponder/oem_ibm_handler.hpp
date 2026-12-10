@@ -100,13 +100,7 @@ const pldm::pdr::TerminusID HYPERVISOR_TID = 208;
 
 static constexpr uint8_t HEARTBEAT_TIMEOUT_DELTA = 10;
 
-struct InstanceInfo
-{
-    uint8_t procId;
-    uint8_t dcmId;
-};
-using HostEffecterInstanceMap = std::map<pldm::pdr::EffecterID, InstanceInfo>;
-using HostEffecterDimmMap = std::map<pldm::pdr::EffecterID, uint16_t>;
+using HostEffecterProcMap = std::map<pldm::pdr::EffecterID, uint16_t>;
 
 enum SetEventReceiverCount
 {
@@ -396,30 +390,17 @@ class Handler : public oem_platform::Handler
         return platformHandler->getAssociateEntityMap();
     }
 
-    /** @brief Method to generate and populate list of dcm/cpu ids
+    /** @brief Method to get and store proc paths from dbus using getSubTree api
      *
-     *  @return a vector of InstanceInfo type containing ids
-     */
-    std::vector<InstanceInfo> generateProcAndDcmIDs();
-
-    /** @brief Method to get and store dcm/cpu paths from dbus using getSubTree
-     * api
-     *
-     *  @return a vector containing cpu object paths
+     *  @return a vector containing proc object paths
      */
     std::vector<std::string> getProcObjectPaths();
 
-    /** @brief Method to get and store dimm paths from dbus using getSubTree api
+    /** @brief Method to generate and populate list of proc ids
      *
-     *  @return a vector containing dimm object paths
+     *  @return a vector containing proc ids
      */
-    std::vector<std::string> getDimmObjectPaths();
-
-    /** @brief Method to generate and populate list of dimm ids
-     *
-     *  @return a vector containing dimm ids
-     */
-    std::vector<uint16_t> generateDimmIds();
+    std::vector<uint16_t> generateProcIds();
 
     /** @brief Method to Generate the OEM PDRs
      *
@@ -500,48 +481,40 @@ class Handler : public oem_platform::Handler
     /** @brief update containerID in PDRs */
     void updateContainerID();
 
-    /** @brief read the state of a dimm sensor
-     *   @param entityInstance - the entity instance id of the dimm sensor
+    /** @brief read the state of a proc dump sensor
+     *   @param entityInstance - the entity instance id of the proc
      *   @return the state of the sensor
      */
-    int fetchDimmStateSensor(uint16_t entityInstance);
+    int fetchProcStateSensor(uint16_t entityInstance);
 
-    /** @brief Methode to set the dimm sensor state
+    /** @brief Method to set the proc dump sensor state
      *   @param status - the status of dump creation
-     *   @param entityInstance - the entity instance id of the sensor
+     *   @param procInstance - the proc entity instance id
+     *   @param dimmId - the dimm/OMI bus ID
      */
-    void setDimmStateSensor(bool status, uint16_t entityInstance);
+    void setProcStateSensor(bool status, uint16_t procInstance, uint16_t dimmId);
 
     /** @brief setNumericEffecter
      *
-     *  @param[in] entityInstance - the entity Instance
-     *  @param[in] propertyValue - the value to be set
+     *  @param[in] procInstance - the proc entity Instance
+     *  @param[in] dimmId - the dimm/OMI bus ID
+     *  @param[in] errorLogId - the error log ID
      *  @param[in] entityType - the type of numeric effecter(entity)
      *
      *  @return PLDM completion_code
      */
-    int setNumericEffecter(uint16_t entityInstance,
-                           const pldm::utils::PropertyValue& propertyValue,
-                           uint16_t entityType);
+    int setNumericEffecter(uint16_t procInstance, uint32_t dimmId,
+                           uint32_t errorLogId, uint16_t entityType);
 
     /** @brief monitor the dump
      *
      *  @param[in] object_path - The object path of the dump to monitor
-     *  @param[in] entityType - the entity type
-     *  @param[in] entityInstance - the entity instance id of the effecter
+     *  @param[in] procInstance - the entity instance id of the processor
+     *  @param[in] dimmId - the dimm/OMI bus ID
      *
      */
-    void monitorDump(const std::string& obj_path, uint16_t entityType,
-                     uint16_t entityInstance);
-
-    /** @brief Method to set the host effecter state
-     *  @param status - the status of dump creation
-     *  @param entityTypeReceived - the entity type
-     *  @param entityInstance - the entity instance id of the effecter
-     *
-     */
-    void setHostEffecterState(bool status, uint16_t entityTypeReceived,
-                              uint16_t entityInstance);
+    void monitorDump(const std::string& obj_path, uint16_t procInstance,
+                     uint16_t dimmId);
 
     /** @brief Method to fetch the last BMC record from the PDR repo
      *
@@ -662,8 +635,9 @@ class Handler : public oem_platform::Handler
     pldm::responder::platform::Handler*
         platformHandler; //!< pointer to PLDM platform handler
 
-    /** unique pointer to the SBE dump match */
-    std::unique_ptr<sdbusplus::bus::match_t> sbeDumpMatch;
+    /** SBE dump matches keyed by dump object path, one per outstanding dump */
+    std::map<std::string, std::unique_ptr<sdbusplus::bus::match_t>>
+        sbeDumpMatches;
 
     /** @brief fd of MCTP communications socket */
     int mctp_fd;
@@ -749,13 +723,9 @@ class Handler : public oem_platform::Handler
      *                    should be reset or turned off*/
     void startStopTimer(bool value);
 
-    /** @brief instanceMap is a lookup data structure to lookup <EffecterID,
-     * InstanceInfo> */
-    HostEffecterInstanceMap instanceMap;
-
-    /** @brief instanceDimmMap is a lookup data structure to lookup <EffecterID,
-     * dimmID> */
-    HostEffecterDimmMap instanceDimmMap;
+    /** @brief instanceProcMap is a lookup data structure to lookup <EffecterID,
+     * procID> */
+    HostEffecterProcMap instanceProcMap;
 
     /** @brief method to create matches for the proeprty changed signal for link
      * reset on all slot paths */
@@ -773,6 +743,7 @@ int encodeEventMsg(uint8_t eventType, const std::vector<uint8_t>& eventDataVec,
                    std::vector<uint8_t>& requestMsg, uint8_t instanceId);
 
 } // namespace oem_ibm_platform
+
 
 } // namespace responder
 
