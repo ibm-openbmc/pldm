@@ -121,15 +121,6 @@ class Handler : public CmdHandler
     /** @brief Interface to update container ID */
     virtual void updateContainerID() = 0;
 
-    /** @brief Interface to set the host effecter state
-     *  @param status - the status of dump creation
-     *  @param entityTypeReceived - the entity type
-     *  @param entityInstance - entity instance number
-     *
-     */
-    virtual void setHostEffecterState(bool status, uint16_t entityTypeReceived,
-                                      uint16_t entityInstance) = 0;
-
     /** @brief Interface to fetch the last BMC record from the PDR repository
      *
      *  @param[in] repo - pointer to BMC's primary PDR repo
