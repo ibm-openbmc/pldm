@@ -766,10 +766,10 @@ Response Handler::setNumericEffecterValue(const pldm_msg* request,
         sizeof(pldm_msg_hdr) + PLDM_SET_NUMERIC_EFFECTER_VALUE_RESP_BYTES);
     uint16_t effecterId{};
     uint8_t effecterDataSize{};
-    uint8_t effecterValue[4] = {};
+    uint8_t effecterValue[8] = {};
 
     if ((payloadLength > sizeof(effecterId) + sizeof(effecterDataSize) +
-                             sizeof(union_effecter_data_size)) ||
+                             sizeof(uint64_t)) ||
         (payloadLength < sizeof(effecterId) + sizeof(effecterDataSize) + 1))
     {
         return ccOnlyResponse(request, PLDM_ERROR_INVALID_LENGTH);
@@ -789,9 +789,10 @@ Response Handler::setNumericEffecterValue(const pldm_msg* request,
     uint16_t effecterSemanticId{};
     real32_t effecterOffset{};
     real32_t effecterResolution{};
+    uint8_t pdrEffecterDataSize{};
 
     if (isOemNumericEffecter(*this, effecterId, entityType, entityInstance,
-                             effecterDataSize, effecterSemanticId,
+                             pdrEffecterDataSize, effecterSemanticId,
                              effecterOffset, effecterResolution) &&
         oemPlatformHandler)
     {
@@ -804,7 +805,7 @@ Response Handler::setNumericEffecterValue(const pldm_msg* request,
         rc = platform_numeric_effecter::setNumericEffecterValueHandler<
             pldm::utils::DBusHandler, Handler>(
             dBusIntf, *this, effecterId, effecterDataSize, effecterValue,
-            sizeof(effecterValue));
+            pdr_utils::getEffecterDataSize(effecterDataSize));
     }
 
     return ccOnlyResponse(request, rc);

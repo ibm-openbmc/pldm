@@ -1722,8 +1722,9 @@ class SetNumericEffecterValue : public CommandInterface
             ->required();
         app->add_option("-s, --size", effecterDataSize,
                         "The bit width and format of the setting value for the "
-                        "effecter. enum value: {uint8, sint8, uint16, sint16, "
-                        "uint32, sint32}\n")
+                        "effecter. enum value: {uint8 (0), sint8 (1), "
+                        "uint16 (2), sint16 (3), uint32 (4), sint32 (5), "
+                        "uint64 (6), sint64 (7)}\n")
             ->required();
         app->add_option("-d,--data", maxEffecterValue,
                         "The setting value of numeric effecter being "
@@ -1735,7 +1736,8 @@ class SetNumericEffecterValue : public CommandInterface
     {
         std::vector<uint8_t> requestMsg(
             sizeof(pldm_msg_hdr) +
-            PLDM_SET_NUMERIC_EFFECTER_VALUE_MIN_REQ_BYTES + 3);
+            PLDM_SET_NUMERIC_EFFECTER_VALUE_MIN_REQ_BYTES +
+            sizeof(uint64_t) - 1);
 
         uint8_t* effecterValue = (uint8_t*)&maxEffecterValue;
 
@@ -1753,10 +1755,18 @@ class SetNumericEffecterValue : public CommandInterface
         {
             payload_length = PLDM_SET_NUMERIC_EFFECTER_VALUE_MIN_REQ_BYTES + 3;
         }
+        if (effecterDataSize == PLDM_EFFECTER_DATA_SIZE_UINT64 ||
+            effecterDataSize == PLDM_EFFECTER_DATA_SIZE_SINT64)
+        {
+            payload_length =
+                PLDM_SET_NUMERIC_EFFECTER_VALUE_MIN_REQ_BYTES +
+                sizeof(uint64_t) - 1;
+        }
         auto rc = encode_set_numeric_effecter_value_req(
             0, effecterId, effecterDataSize, effecterValue, request,
             payload_length);
 
+        requestMsg.resize(sizeof(pldm_msg_hdr) + payload_length);
         return {rc, requestMsg};
     }
 
